@@ -12,6 +12,9 @@ import {Indicator} from './indicator.js';
 import {activeProfile, validateProfile} from './profiles.js';
 import {lookupSecret} from './secrets.js';
 
+const KEYRING_TRIES = 6;
+const KEYRING_WAIT_S = 5;
+
 export default class AudioloaderExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
@@ -145,10 +148,17 @@ export default class AudioloaderExtension extends Extension {
         }
         let secret = '';
         if (p.authMode !== 'none') {
-            try {
-                secret = await lookupSecret(p.id);
-            } catch (e) {
-                console.error(`audioloader: keyring lookup failed: ${e.message}`);
+            // At login the keyring may not be unlocked yet: retry, don't start with an empty secret.
+            for (let i = 0; i < KEYRING_TRIES && !secret; i++) {
+                try {
+                    secret = await lookupSecret(p.id);
+                } catch (e) {
+                    console.warn(`audioloader: keyring lookup failed (try ${i + 1}): ${e.message}`);
+                }
+                if (!secret && i < KEYRING_TRIES - 1)
+                    await new Promise(r => GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, KEYRING_WAIT_S, () => { r(); return GLib.SOURCE_REMOVE; }));
+                if (gen !== this._reloadGen || !this._controller)
+                    return;
             }
         }
         if (gen !== this._reloadGen || !this._controller)

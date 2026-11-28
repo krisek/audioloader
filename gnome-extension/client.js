@@ -3,6 +3,7 @@ import GLib from 'gi://GLib';
 import Soup from 'gi://Soup?version=3.0';
 
 const COMMANDS = new Set(['play', 'pause', 'playpause', 'next', 'prev', 'stop']);
+const POLL_IO_TIMEOUT_S = 90;
 const MAX_COVER_BYTES = 8 * 1024 * 1024;
 
 export class AuthError extends Error {
@@ -58,7 +59,8 @@ export class Client {
         this._p = profile;
         this._secret = secret;
         this._session = new Soup.Session({timeout: 15, idle_timeout: 0});
-        this._pollSession = new Soup.Session({timeout: 0, idle_timeout: 0});
+        // The server answers a poll within 60 s; a dead connection (proxy/NAT drop) must not hang forever.
+        this._pollSession = new Soup.Session({timeout: POLL_IO_TIMEOUT_S, idle_timeout: 0});
         this._cancel = new Gio.Cancellable();
         this._base = profile.baseUrl.replace(/\/+$/, '');
     }

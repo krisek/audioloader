@@ -88,7 +88,12 @@ export class Controller {
                     return;
                 first = false;
                 delay = BACKOFF_MIN_MS;
-                this._apply(s);
+                try {
+                    this._apply(s);
+                } catch (e) {
+                    // A bug in a state consumer must not look like a network failure.
+                    console.error(`audioloader: state update failed: ${e.message}\n${e.stack}`);
+                }
                 // A long poll should block; if it answers at once, don't spin.
                 const spent = GLib.get_monotonic_time() / 1000 - t0;
                 if (spent < MIN_POLL_GAP_MS)
@@ -96,6 +101,7 @@ export class Controller {
             } catch (e) {
                 if (gen !== this._gen)
                     return;
+                console.warn(`audioloader: poll failed, retrying in ${delay} ms: ${e.message}`);
                 this._fail(e);
                 await this._sleep(delay, gen);
                 delay = Math.min(delay * 2, BACKOFF_MAX_MS);
