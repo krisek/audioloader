@@ -13,8 +13,14 @@ import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,14 +35,63 @@ import org.audioloader.remote.net.PlaybackState
 import org.audioloader.remote.ui.MainActivity
 
 /**
+ * A minimal library so Android Auto lists the app: a root with a single "Now playing" item. The car shows its
+ * media template with the session's controls; there is nothing to browse (picking albums is the web UI's job).
+ */
+private class LibraryCallback : MediaLibraryService.MediaLibrarySession.Callback {
+    private fun node(id: String, title: String, browsable: Boolean): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(id)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setIsBrowsable(browsable)
+                    .setIsPlayable(!browsable)
+                    .build(),
+            )
+            .build()
+
+    override fun onGetLibraryRoot(
+        session: MediaLibraryService.MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        params: MediaLibraryService.LibraryParams?,
+    ): ListenableFuture<LibraryResult<MediaItem>> =
+        Futures.immediateFuture(LibraryResult.ofItem(node(ROOT_ID, "Audioloader", browsable = true), params))
+
+    override fun onGetItem(
+        session: MediaLibraryService.MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        mediaId: String,
+    ): ListenableFuture<LibraryResult<MediaItem>> =
+        Futures.immediateFuture(LibraryResult.ofItem(node(mediaId, "Audioloader", mediaId == ROOT_ID), null))
+
+    override fun onGetChildren(
+        session: MediaLibraryService.MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        parentId: String,
+        page: Int,
+        pageSize: Int,
+        params: MediaLibraryService.LibraryParams?,
+    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        val children = if (parentId == ROOT_ID) ImmutableList.of(node(NOW_PLAYING_ID, "Now playing", browsable = false)) else ImmutableList.of()
+        return Futures.immediateFuture(LibraryResult.ofItemList(children, params))
+    }
+
+    private companion object {
+        const val ROOT_ID = "root"
+        const val NOW_PLAYING_ID = "now-playing"
+    }
+}
+
+/**
  * Hosts the media session (notification, lock screen, headset buttons) and the Bluetooth rules.
  * It keeps the controller's poll loop alive while it runs.
  */
 @OptIn(markerClass = [UnstableApi::class])
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private lateinit var controller: RemoteController
     private lateinit var player: MirrorPlayer
-    private var session: MediaSession? = null
+    private var session: MediaLibrarySession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var coverJob: Job? = null
 
@@ -62,7 +117,7 @@ class PlaybackService : MediaSessionService() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val mediaSession = MediaSession.Builder(this, player).setId("audioloader-remote").setSessionActivity(open).build()
+        val mediaSession = MediaLibrarySession.Builder(this, player, LibraryCallback()).setId("audioloader-remote").setSessionActivity(open).build()
         session = mediaSession
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().also { it.setSmallIcon(R.drawable.ic_notification) })
         // Without this the notification only exists while some controller is bound to the service.
@@ -126,7 +181,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     /**
      * Stay a foreground service while paused or stopped too: otherwise the system drops the notification (and may
