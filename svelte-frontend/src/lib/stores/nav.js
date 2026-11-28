@@ -13,9 +13,19 @@ export const views = [
 
 const validIds = views.map((v) => v.id)
 
-export const currentView = writable('history')
+const ls = typeof localStorage !== 'undefined' ? localStorage : null
+const savedView = ls?.getItem('last_view')
 
-/** Switch view; ignores ids that aren't a valid view. */
+// Remember where the user was (view and History search text) across visits.
+export const currentView = writable(validIds.includes(savedView) ? savedView : 'history')
+export const historyQuery = writable(ls?.getItem('last_search') || '')
+
+currentView.subscribe((v) => ls?.setItem('last_view', v))
+historyQuery.subscribe((q) => ls?.setItem('last_search', q))
+
+/** Switch view; ignores ids that aren't a valid view. Choosing History explicitly clears its search. */
 export function setView(id) {
-  if (validIds.includes(id)) currentView.set(id)
+  if (!validIds.includes(id)) return
+  if (id === 'history') historyQuery.set('')
+  currentView.set(id)
 }
